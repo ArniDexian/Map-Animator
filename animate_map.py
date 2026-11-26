@@ -30,7 +30,7 @@ from fontTools.ttLib import TTFont
 import uharfbuzz as hb
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
-from skimage.morphology import skeletonize
+from skimage.morphology import h_maxima, skeletonize
 from tqdm import tqdm
 
 log = logging.getLogger("animate_map")
@@ -73,6 +73,10 @@ DEFAULT_CONFIG = {
                         "start_offset_x_px": 0, "start_offset_y_px": 0,
                         "end_offset_x_px": 0, "end_offset_y_px": 0},
     "circle_detection": {"min_circle_radius_px": 8.5},
+    # Which of the detected stops to keep: a list of 0-based indices in the order the markers are found along the
+    # route (A, B, C...), or null for all of them. At least two must stay; the route then runs from the first
+    # kept stop to the last kept stop, and the kept stops keep the letters they were detected with.
+    "waypoints": {"keep": None},
     "reveal_settings": {"line_brush_radius": 12, "waypoint_brush_radius": 22},
     "redraw_settings": {
         "line_color_bgr": [255, 122, 0],
@@ -356,18 +360,67 @@ def detect_markers(mask, pts, cum, cfg, skel):
     log.info("Line half-width ~%.1f px; marker threshold %.1f px (config min %.1f)", line_r, thr, min_r)
     cfg["_detected"] = {"line_r": line_r}
     thick = (dt >= thr).astype(np.uint8)
-    n, labels, _, _ = cv2.connectedComponentsWithStats(thick, connectivity=8)
+    n_comp, comp, comp_stats, _ = cv2.connectedComponentsWithStats(thick, connectivity=8)
+
+    # One blob per local maximum of the distance transform. A single marker gives one blob; two stops whose
+    # discs touch give two, because their distance-transform peaks stay apart even when the discs merge. This
+    # is what keeps every stop on maps with neighbouring stops (the old code took one centre per blob and lost
+    # a marker whenever two circles touched).
+    smooth = cv2.GaussianBlur(dt, (0, 0), 2.0)
+    local_max = cv2.dilate(smooth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    peak_mask = ((smooth >= local_max - 0.4) & (thick > 0)).astype(np.uint8)
+    n, peak_labels = cv2.connectedComponents(peak_mask, connectivity=8)
+    found = {}
+    for i in range(1, n):
+        ys, xs = np.nonzero(peak_labels == i)
+        w = dt[ys, xs]
+        top = w >= w.max() - 0.5
+        center = (float(xs[top].mean()), float(ys[top].mean()))
+        found.setdefault(int(comp[ys[0], xs[0]]), []).append({"center": center, "radius": float(w.max())})
+
+    # The neck between two touching discs is a local maximum too, only much lower. A small h-maxima test on
+    # just those few multi-peak blobs removes such bumps (it never runs on an ordinary, well-separated map).
+    h = max(1.0, 0.15 * thr)
+    for comp_id in range(1, n_comp):
+        if comp_id not in found:                     # no local maximum found: keep the old blob centre
+            ys, xs = np.nonzero(comp == comp_id)
+            if not len(xs):
+                continue
+            w = dt[ys, xs]
+            top = w >= w.max() - 0.5
+            found[comp_id] = [{"center": (float(xs[top].mean()), float(ys[top].mean())),
+                               "radius": float(w.max())}]
+            continue
+        if len(found[comp_id]) < 2:
+            continue
+        x, y, bw, bh = (int(v) for v in comp_stats[comp_id, :4])
+        pad = int(np.ceil(h)) + 2
+        x0, y0 = max(0, x - pad), max(0, y - pad)
+        x1, y1 = min(dt.shape[1], x + bw + pad), min(dt.shape[0], y + bh + pad)
+        own = comp[y0:y1, x0:x1] == comp_id
+        crop = dt[y0:y1, x0:x1].copy()
+        crop[~own] = 0                             # judge this blob on its own, not by a neighbour's higher peak
+        maxima = ((h_maxima(crop, h) > 1e-6) & own & (crop >= thr)).astype(np.uint8)
+        count, maxima_labels = cv2.connectedComponents(maxima, connectivity=8)
+        parts = []
+        for i in range(1, count):
+            ys, xs = np.nonzero(maxima_labels == i)
+            if not len(xs):
+                continue
+            w = crop[ys, xs]
+            top = w >= w.max() - 0.5
+            parts.append({"center": (float(xs[top].mean()) + x0, float(ys[top].mean()) + y0),
+                          "radius": float(w.max())})
+        if parts:
+            found[comp_id] = parts
+
     tree = cKDTree(pts)
     markers = []
-    for i in range(1, n):
-        ys, xs = np.nonzero(labels == i)
-        w = dt[ys, xs]
-        # centre = peak of the distance transform (centroid of the top plateau)
-        top = w >= w.max() - 0.5
-        c = (xs[top].mean(), ys[top].mean())
-        d, idx = tree.query(c)
-        markers.append({"center": c, "radius": float(w.max()), "idx": int(idx),
-                        "dist": float(cum[idx]), "off": float(d)})
+    for peaks in found.values():
+        for peak in peaks:
+            d, idx = tree.query(peak["center"])
+            markers.append({"center": peak["center"], "radius": peak["radius"], "idx": int(idx),
+                            "dist": float(cum[idx]), "off": float(d)})
     markers.sort(key=lambda m: m["dist"])
     for i, m in enumerate(markers):
         m["label"] = label_for(i)
@@ -376,6 +429,37 @@ def detect_markers(mask, pts, cum, cfg, skel):
     if len(markers) < 2:
         log.warning("Found %d markers (<2); try lowering circle_detection.min_circle_radius_px", len(markers))
     return markers
+
+
+def select_markers(markers, cfg):
+    """Keep only the stops chosen by the user (0-based indices in the detected order).
+
+    `waypoints.keep` is a list of marker indices as they are found along the route; null, an empty list or fewer
+    than two valid entries means "keep all". The returned list keeps the route order; the marker dicts are reused,
+    so the kept stops keep their detected letters.
+    """
+    keep = (cfg.get("waypoints") or {}).get("keep")
+    if not markers or not isinstance(keep, (list, tuple)) or not keep:
+        return markers
+    indices = []
+    for value in keep:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not float(value).is_integer():
+            continue
+        index = int(value)
+        if 0 <= index < len(markers) and index not in indices:
+            indices.append(index)
+    indices.sort()
+    if len(indices) >= len(markers):
+        return markers
+    if len(indices) < 2:
+        log.warning("Only %d stop(s) selected, but at least two are needed: keeping all %d detected markers",
+                    len(indices), len(markers))
+        return markers
+    dropped = [m for i, m in enumerate(markers) if i not in indices]
+    kept = [markers[i] for i in indices]
+    log.info("Stops: keeping %s; removed %s", ", ".join(m["label"] for m in kept),
+             ", ".join(m["label"] for m in dropped))
+    return kept
 
 
 def trim_tails(pts, cum, markers):
@@ -1071,6 +1155,72 @@ def marker_outer_radius(clean, track, center, r_blue, thr=15):
     return max(float(np.median(extents)), r_blue)
 
 
+def erase_stop_markers(clean, track, hidden, pts, markers, cfg):
+    """Track image without the stop discs the user removed (reveal mode).
+
+    In reveal mode the markers come from the original picture, so a removed disc cannot simply be skipped: a
+    hole would show where the line passes under it. The disc is replaced with the clean map and the route is
+    redrawn across it, using the line colour and width measured on the picture itself.
+    """
+    if not hidden:
+        return track
+    h, w = track.shape[:2]
+    thr = int(cfg["path_settings"]["diff_threshold"])
+    diff = np.abs(track.astype(np.int16) - clean.astype(np.int16)).max(axis=2)
+    centers = [m["center"] for m in markers]
+    outer = {id(m): marker_outer_radius(clean, track, m["center"], m["radius"]) for m in markers}
+    # 1. the line colour: samples along the path, away from every stop disc
+    colours = []
+    for k in range(0, len(pts), 2):
+        x, y = int(round(pts[k, 0])), int(round(pts[k, 1]))
+        if not (0 <= x < w and 0 <= y < h) or diff[y, x] <= thr:
+            continue
+        if any(np.hypot(x - c[0], y - c[1]) < outer[id(m)] + 4 for m, c in zip(markers, centers)):
+            continue
+        colours.append(track[y, x])
+    colour = np.median(np.array(colours), axis=0).astype(np.int16) if colours else None
+    # 2. the line width: the run of line-coloured pixels across the path, again away from the discs
+    widths = []
+    if colour is not None:
+        for k in range(6, len(pts) - 6, 3):
+            x, y = pts[k]
+            if any(np.hypot(x - c[0], y - c[1]) < outer[id(m)] + 4 for m, c in zip(markers, centers)):
+                continue
+            tx, ty = pts[k + 6] - pts[k - 6]
+            length = float(np.hypot(tx, ty))
+            if length < 1e-6:
+                continue
+            nx, ny = -ty / length, tx / length
+            run = 0
+            for t in np.arange(-18.0, 18.01, 0.25):
+                xx, yy = int(round(x + nx * t)), int(round(y + ny * t))
+                if 0 <= xx < w and 0 <= yy < h and np.abs(track[yy, xx].astype(np.int16) - colour).max() < 45:
+                    run += 1
+            widths.append(run * 0.25)
+    if widths:
+        thickness = max(1, int(round(float(np.median(widths)))))
+    else:  # no usable sample: fall back to the mask's half-width, a little thinner than the line
+        thickness = max(1, int(round(2 * cfg.get("_detected", {}).get("line_r", 6.0) * 0.8)))
+    if colour is None:
+        samples = [track[int(round(pts[k, 1])), int(round(pts[k, 0]))] for k in range(0, len(pts), 2)]
+        colour = np.median(np.array(samples), axis=0).astype(np.int16)
+    poly = np.round(pts).astype(np.int32).reshape(-1, 1, 2)
+    patch = clean.copy()
+    cv2.polylines(patch, [poly], False, tuple(int(c) for c in colour), thickness, cv2.LINE_AA)
+    patch = patch.astype(np.float32)
+    out = track.astype(np.float32)
+    for marker in hidden:
+        radius = outer[id(marker)]
+        center = (int(round(marker["center"][0])), int(round(marker["center"][1])))
+        disc = np.zeros((h, w), np.uint8)
+        cv2.circle(disc, center, int(round(radius + 4)), 255, -1)
+        alpha = cv2.GaussianBlur(disc.astype(np.float32) / 255.0, (0, 0), 1.5)[..., None]
+        out = out * (1 - alpha) + patch * alpha
+    log.info("Reveal mode: removed %d stop disc(s) from the picture (route redrawn with width %d px)",
+             len(hidden), thickness)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 class RevealRenderer:
     """Reveal the original track image with a brush that follows the path.
 
@@ -1180,9 +1330,14 @@ class Scene:
         log.info("[2/5] extracting 1D trajectory")
         pts, cum, sc.skel = extract_path(sc.mask, cfg)
         log.info("[3/5] detecting markers")
-        markers = detect_markers(sc.mask, pts, cum, cfg, sc.skel)
+        detected = detect_markers(sc.mask, pts, cum, cfg, sc.skel)
+        markers = select_markers(detected, cfg)          # the kept stops keep their own letters
         sc.pts, sc.cum = trim_tails(pts, cum, markers)
         sc.markers = markers
+        sc.hidden_markers = [m for m in detected if all(m is not kept for kept in markers)]
+        if sc.hidden_markers and cfg["mode"] == "reveal":
+            track = erase_stop_markers(clean, track, sc.hidden_markers, sc.pts, detected, cfg)
+        sc.track = track
         if cfg["mode"] != "follow":
             autoscale_drawing(cfg, markers)
         log.info("[4/5] building timeline")

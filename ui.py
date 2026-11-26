@@ -64,7 +64,7 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 # top-level config sections the page is allowed to change
 EDITABLE = ("mode", "timing", "circle_detection", "reveal_settings", "redraw_settings",
-            "hsv_blue_range", "path_settings", "follow_settings")
+            "hsv_blue_range", "path_settings", "follow_settings", "waypoints")
 
 STAGE_RE = re.compile(r"\[(\d)/5\] (.*)")
 RENDER_RE = re.compile(r"(\d+)%\s+\((\d+)/(\d+)\) elapsed (\d+)s, ETA (\d+)s")
@@ -286,20 +286,26 @@ def analyze(payload):
         raise UiError("The maps have different sizes", "sizes_differ", w1=clean.shape[1], h1=clean.shape[0],
                       w2=track.shape[1], h2=track.shape[0])
     cfg = load_defaults()
-    for key in ("hsv_blue_range", "circle_detection", "path_settings"):
+    for key in ("hsv_blue_range", "circle_detection", "path_settings", "waypoints"):
         if key in payload.get("config", {}):
             cfg[key] = animate_map.deep_merge(cfg[key], payload["config"][key])
     try:
         clean, track, swapped, _ = animate_map.check_inputs(clean, track, cfg)
         mask = animate_map.extract_track_mask(clean, track, cfg)
         pts, cum, skel = animate_map.extract_path(mask, cfg)
-        markers = animate_map.detect_markers(mask, pts, cum, cfg, skel)
+        detected = animate_map.detect_markers(mask, pts, cum, cfg, skel)
     except animate_map.AnimateError as e:
         return {"error": str(e), "code": e.code, "args": e.args_dict}
-    radii = sorted(m["radius"] for m in markers)
-    legs_px = [float(b["dist"] - a["dist"]) for a, b in zip(markers, markers[1:])]
-    return {"swapped": swapped, "markers": len(markers), "length_px": float(cum[-1]),
-            "labels": [m["label"] for m in markers], "legs_px": legs_px,
+    kept = animate_map.select_markers(detected, cfg)
+    kept_ids = [i for i, marker in enumerate(detected) if any(marker is k for k in kept)]
+    radii = sorted(m["radius"] for m in kept)
+    legs_px = [float(b["dist"] - a["dist"]) for a, b in zip(kept, kept[1:])]
+    # Every detected stop with its letter, so the page can draw the map with clickable stops.
+    points = [{"index": i, "label": m["label"], "x": round(float(m["center"][0]), 1),
+               "y": round(float(m["center"][1]), 1), "r": round(float(m["radius"]), 1),
+               "dist": round(float(m["dist"]), 1)} for i, m in enumerate(detected)]
+    return {"swapped": swapped, "markers": len(kept), "detected": len(detected), "length_px": float(cum[-1]),
+            "labels": [m["label"] for m in kept], "legs_px": legs_px, "kept": kept_ids, "points": points,
             "marker_radius": float(radii[len(radii) // 2]) if radii else None,
             "width": clean.shape[1], "height": clean.shape[0]}
 

@@ -130,6 +130,24 @@
   .segbar > .blk.movable { cursor: grab; } .segbar > .blk.movable:hover { filter: brightness(1.12); }
   .segrows .ovrbtn { padding: 2px 8px; }
 
+  .stops-stage { position: relative; display: inline-block; align-self: center; max-width: 100%; line-height: 0;
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+  .stops-stage img { display: block; max-width: 100%; max-height: 58vh; width: auto; height: auto; }
+  #stops-dots { position: absolute; inset: 0; pointer-events: none; }
+  .stop-dot { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;
+    padding: 0; border-radius: 50%; border: 2px solid #fff; font-weight: 700; line-height: 1; cursor: pointer; pointer-events: auto;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.45), 0 2px 5px rgba(0,0,0,.35); touch-action: manipulation; }
+  .stop-dot.on { background: var(--accent); color: #fff; }
+  .stop-dot.off { background: rgba(255,255,255,.82); color: #5b6270; border-style: dashed; border-color: #6b7280; opacity: .8; }
+  .stop-dot.off:hover { background: #fff; opacity: 1; }
+  .stop-chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .stop-chip { min-width: 36px; height: 30px; padding: 0 8px; border-radius: 8px; font-weight: 700; line-height: 1;
+    border: 1px solid var(--line); background: var(--field); color: var(--text); cursor: pointer; }
+  .stop-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .stop-chip.off { color: var(--muted); border-style: dashed; opacity: .8; }
+  .stop-chip.off:hover { opacity: 1; }
+  #stops .modal-card { width: min(1200px, 100%); overflow: auto; }
+
   .offset-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .offset-axis { display:flex; align-items:center; gap:6px; }
   .offset-axis span { width:14px; font-size:12px; color:var(--muted); }
@@ -194,6 +212,7 @@
     <div class="total" id="duration-total"></div>
     <div class="hint" id="duration-hint"></div>
     <div class="clear-row"><button id="seg-btn" disabled data-i18n="seg_btn"></button><span class="hint" id="seg-note" style="margin:0"></span></div>
+    <div class="clear-row"><button id="stops-btn" disabled data-i18n="stops_btn"></button><span class="hint" id="stops-summary" style="margin:0"></span></div>
   </div>
 
   <details class="card" id="sec-redraw" open><summary data-i18n="sec_redraw"></summary>
@@ -252,6 +271,17 @@
     <div class="total" id="seg-total" style="margin:0"></div>
     <div class="segrows" id="seg-rows"></div>
     <div class="pctrl"><button id="seg-reset" data-i18n="seg_reset"></button><button id="seg-restore" data-i18n="seg_restore" hidden></button><span style="flex:1"></span><button class="primary" id="seg-done" data-i18n="seg_done"></button></div>
+  </div>
+</div>
+
+<div class="modal" id="stops" hidden>
+  <div class="modal-card">
+    <div class="modal-top"><span class="name" data-i18n="stops_title"></span><button id="stops-close" aria-label="close">✕</button></div>
+    <div class="hint" style="margin:0" data-i18n="stops_hint"></div>
+    <div class="stops-stage" id="stops-stage"><img id="stops-map" alt=""><div id="stops-dots"></div></div>
+    <div class="stop-chips" id="stop-chips"></div>
+    <div class="hint" id="stops-note" style="margin:0"></div>
+    <div class="pctrl"><button id="stops-all" data-i18n="stops_all"></button><span style="flex:1"></span><button class="primary" id="stops-done" data-i18n="seg_done"></button></div>
   </div>
 </div>
 
@@ -340,6 +370,10 @@ const I18N = {
     seg_speed: "скорость ×{x} от средней", seg_instant: "мгновенно", seg_faster: "быстрее", seg_slower: "медленнее", seg_reset: "Вернуть общие значения", seg_done: "Готово",
     seg_total: "Всего: {total} с", seg_on_note: "Включены свои времена по участкам: то, что вы там не меняли, следует общим полям.",
     seg_reset_note: "Свои времена по участкам сброшены: на этой карте другое число точек.", dur_custom: "Полная длительность видео: {total} с (свои времена по участкам)",
+    stops_btn: "Точки остановки…", stops_title: "Точки остановки", stops_all: "Вернуть все точки",
+    stops_hint: "Нажмите на точку на карте или на её букву под картой, чтобы убрать остановку или вернуть её. Оставить нужно минимум две: ролик начнётся на первой выбранной точке и закончится на последней. Сами точки и их буквы не меняются.",
+    stops_count: "Выбрано {n} из {total}: {labels}", stops_min: "Нужно оставить минимум две точки.",
+    stops_aria: "Точка {label}: {state}", stop_on: "остановка есть, нажмите, чтобы убрать", stop_off: "остановки нет, нажмите, чтобы вернуть",
     diag_btn: "Диагностика", diag_title: "Диагностика (отчёт для разработчика)", diag_copy: "Копировать отчёт",
     diag_saved: "Отчёт сохранён в файл: {path}", diag_copied: "Скопировано в буфер обмена.", fonts_none: "Системные шрифты не найдены — используется встроенный шрифт OpenCV. Откройте «Диагностика», чтобы узнать причину.", preview_btn: "Превью", prev_title: "Превью анимации", prev_prep: "Готовлю превью…",
     prev_hint: "Быстрое превью: кадры рисуются на лету теми же рендерерами, что и видео, но уменьшенными и без кодирования. Берутся текущие настройки — чтобы поменять их, закройте окно превью, измените и откройте снова.",
@@ -398,6 +432,10 @@ const I18N = {
     seg_speed: "speed ×{x} of the average", seg_instant: "instant", seg_faster: "faster", seg_slower: "slower", seg_reset: "Back to the general values", seg_done: "Done",
     seg_total: "Total: {total} s", seg_on_note: "Own times per segment are on: whatever you did not change there follows the general fields.",
     seg_reset_note: "The own times per segment were reset: this map has a different number of markers.", dur_custom: "Total video length: {total} s (own times per segment)",
+    stops_btn: "Stops…", stops_title: "Route stops", stops_all: "Bring back all stops",
+    stops_hint: "Click a stop on the map or its letter underneath to remove it or bring it back. Keep at least two: the video starts at the first chosen stop and ends at the last one. The points and their letters stay as they are.",
+    stops_count: "Selected {n} of {total}: {labels}", stops_min: "At least two stops must stay.",
+    stops_aria: "Stop {label}: {state}", stop_on: "a stop, click to remove", stop_off: "not a stop, click to add",
     diag_btn: "Diagnostics", diag_title: "Diagnostics (a report for the developer)", diag_copy: "Copy report",
     diag_saved: "The report is saved to: {path}", diag_copied: "Copied to the clipboard.", fonts_none: "No system fonts were found — the built-in OpenCV font is used. Open “Diagnostics” to see why.", preview_btn: "Preview", prev_title: "Animation preview", prev_prep: "Preparing the preview…",
     prev_hint: "A quick preview: frames are drawn on the fly by the same renderers as the video, but smaller and without encoding. It uses the current settings — to change them close the preview, edit, and open it again.",
@@ -983,6 +1021,7 @@ function render() {
     });
   });
   renderRedraw(); updateMode(); updateHint(); renderDrops(); refreshGo();
+  if (!$("#stops").hidden) drawStops();
 }
 // only the settings of the selected mode are shown; the other mode keeps its values in the background
 function updateMode() {
@@ -1270,17 +1309,20 @@ async function onImagesChanged(keepMsg) {
   if (!(a && b)) { refreshGo(); return; }
   if (a.width !== b.width || a.height !== b.height) { showError({code: "sizes_differ", args: {w1: a.width, h1: a.height, w2: b.width, h2: b.height}}); refreshGo(); return; }
   const seq = ++analysisSeq; $("#status").textContent = t("st_check"); $("#go").disabled = true;
+  cfg.waypoints = cfg.waypoints || {}; cfg.waypoints.keep = null;     // a stop selection belongs to one pair of maps
+  $("#stops").hidden = true; updateStopsSummary();
   let res;
   try { res = await post("/api/analyze", {clean: a.id, track: b.id, config: {hsv_blue_range: cfg.hsv_blue_range,
-        circle_detection: cfg.circle_detection, path_settings: cfg.path_settings}}); }
+        circle_detection: cfg.circle_detection, path_settings: cfg.path_settings, waypoints: cfg.waypoints}}); }
   catch (e) { res = {error: e.message, code: e.code, args: e.args}; }
   if (seq !== analysisSeq) return;
   if (res.error) { showError(res); analysis = null; }
   else {
     analysis = res;
     if (res.swapped) { [images.clean, images.track] = [images.track, images.clean]; renderDrops(); }
-    lastNote = {swapped: res.swapped, n: res.markers}; showNote();
+    lastNote = {swapped: res.swapped, n: res.detected != null ? res.detected : res.markers}; showNote();
     segNewMaps();
+    applyStops();
   }
   updateHint(); renderRedraw(); refreshGo();
 }
@@ -1290,6 +1332,7 @@ function refreshGo() {
   $("#go").disabled = running || !ok;
   $("#preview-btn").disabled = !ok;
   $("#seg-btn").disabled = !(ok && analysis.labels);
+  updateStopsSummary();
   if (!running) $("#status").textContent = ok ? t("st_ready") : (images.clean && images.track ? t("st_fix") : t("st_add"));
 }
 document.querySelectorAll(".drop").forEach(box => {
@@ -1506,14 +1549,14 @@ function freshConfig() {
   if (codecs.length && !codecs.some(x => x.value === c.output.codec)) c.output.codec = codecs[0].value;   // best codec this machine can encode
   return normalizeFont(c);
 }
-$("#reset").onclick = () => { cfg = freshConfig(); save(); render(); };
+$("#reset").onclick = () => { cfg = freshConfig(); applyStops(); save(); render(); };
 $("#docs-btn").onclick = () => window.open("/docs?lang=" + lang, "map-animator-docs");   // the app opens its own documentation window
 
 // interface text size: A- / A+ buttons and Cmd +, Cmd -, Cmd 0
 let uiScale = 1;
 function setScale(v) {
   uiScale = Math.min(1.8, Math.max(0.8, Math.round(v * 10) / 10)); document.body.style.zoom = uiScale;
-  $("#z-out").disabled = uiScale <= 0.8; $("#z-in").disabled = uiScale >= 1.8; drawPreview(); save();
+  $("#z-out").disabled = uiScale <= 0.8; $("#z-in").disabled = uiScale >= 1.8; drawPreview(); if (!$("#stops").hidden) drawStops(); save();
 }
 $("#z-out").onclick = () => setScale(uiScale - 0.1); $("#z-in").onclick = () => setScale(uiScale + 0.1);
 window.addEventListener("keydown", (e) => {
@@ -1669,6 +1712,132 @@ $("#seg-restore").onclick = () => {                                           //
 const segClose = () => { segDragEnd(); $("#seg").hidden = true; render(); };
 $("#seg-done").onclick = segClose; $("#seg-close").onclick = segClose;
 $("#seg").addEventListener("click", (e) => { if (e.target.id === "seg") segClose(); });
+
+// ================================================================ route stops (which detected markers stay)
+// `cfg.waypoints.keep` holds the 0-based indices of the detected stops that stay (null = every stop). The kept
+// stops keep their letters; the route then runs from the first kept stop to the last kept stop.
+const stopPoints = () => (analysis && Array.isArray(analysis.points) && analysis.points.length) ? analysis.points : null;
+function stopKeep() {
+  const pts = stopPoints(); if (!pts) return [];
+  const all = pts.map(p => p.index);
+  const raw = (cfg.waypoints || {}).keep;
+  if (!Array.isArray(raw) || !raw.length) return all;
+  const valid = [...new Set(raw.filter(i => Number.isInteger(i) && all.includes(i)))].sort((a, b) => a - b);
+  return valid.length >= 2 ? valid : all;
+}
+const stopKeptPoints = () => { const keep = new Set(stopKeep()); return (stopPoints() || []).filter(p => keep.has(p.index)); };
+function stopsNote(text, error) {
+  const note = $("#stops-note"); if (!note) return;
+  note.textContent = text; note.style.color = error ? "var(--err)" : "";
+}
+// Own times per segment are stored by position; carry them over to the stops that remain (by their letters).
+function remapCustomTiming(oldLabels, newLabels) {
+  const c = cfg.timing.custom;
+  if (!c || !c.enabled || !Array.isArray(oldLabels) || !oldLabels.length) return;
+  if (!Array.isArray(c.legs) || c.legs.length !== oldLabels.length - 1 ||
+      !Array.isArray(c.pauses) || c.pauses.length !== Math.max(0, oldLabels.length - 2)) return;
+  const oldLegs = [...c.legs], oldPauses = [...c.pauses];
+  const leg = (a, b) => { const i = oldLabels.findIndex((x, k) => x === a && oldLabels[k + 1] === b); return i >= 0 ? oldLegs[i] : null; };
+  const pause = (a) => { const i = oldLabels.findIndex((x, k) => k > 0 && k <= oldLabels.length - 2 && x === a); return i > 0 ? oldPauses[i - 1] : null; };
+  c.legs = newLabels.slice(0, -1).map((label, i) => leg(label, newLabels[i + 1]));
+  c.pauses = newLabels.slice(1, -1).map(label => pause(label));
+}
+function applyStops() {
+  const pts = stopPoints();
+  if (!pts) { updateStopsSummary(); return; }
+  const keep = stopKeep(), oldLabels = Array.isArray(analysis.labels) ? [...analysis.labels] : null;
+  const kept = pts.filter(p => keep.includes(p.index)), labels = kept.map(p => p.label);
+  cfg.waypoints = cfg.waypoints || {};
+  cfg.waypoints.keep = keep.length >= pts.length ? null : keep.slice();
+  remapCustomTiming(oldLabels, labels);
+  analysis.kept = keep.slice();
+  analysis.markers = kept.length;
+  analysis.labels = labels;
+  analysis.legs_px = kept.slice(1).map((p, i) => p.dist - kept[i].dist);
+  const radii = kept.map(p => p.r).sort((a, b) => a - b);
+  if (radii.length) analysis.marker_radius = radii[Math.floor(radii.length / 2)];
+  if (analysis.detected == null) analysis.detected = pts.length;
+  if (cfg.timing.custom && !segValid()) cfg.timing.custom = {enabled: false, legs: [], pauses: []};   // fewer stops: the old list does not fit
+  lastNote = {...lastNote, n: analysis.detected}; showNote();
+  updateStopsSummary(); updateHint(); drawPreview(); save();
+}
+function updateStopsSummary() {
+  const btn = $("#stops-btn"), out = $("#stops-summary"), pts = stopPoints();
+  const ok = !!pts && pts.length >= 2;
+  if (btn) btn.disabled = !ok;
+  if (!out) return;
+  if (!ok) { out.textContent = ""; return; }
+  const kept = stopKeptPoints();
+  out.textContent = t("stops_count", {n: kept.length, total: pts.length, labels: kept.map(p => p.label).join(", ")});
+}
+function drawStops(focusIndex = null, focusKind = "dot") {
+  const pts = stopPoints(), img = $("#stops-map"), box = $("#stops-dots"), chips = $("#stop-chips");
+  if (!pts || !img || !img.naturalWidth || !img.clientWidth || !img.clientHeight) return;
+  box.innerHTML = ""; chips.innerHTML = "";
+  const scale = img.clientWidth / img.naturalWidth, baseR = Math.max(...pts.map(p => p.r));
+  const size = Math.max(22, Math.min(40, Math.round((baseR * 2 + 6) * scale * 1.4)));
+  const keep = new Set(stopKeep());
+  pts.forEach(p => {
+    const on = keep.has(p.index), state = t(on ? "stop_on" : "stop_off");
+    const label = t("stops_aria", {label: p.label, state});
+    const dot = mk("button", {type: "button", className: "stop-dot " + (on ? "on" : "off"), textContent: p.label});
+    dot.dataset.index = String(p.index);
+    dot.style.left = (p.x / img.naturalWidth * 100).toFixed(3) + "%";
+    dot.style.top = (p.y / img.naturalHeight * 100).toFixed(3) + "%";
+    dot.style.width = dot.style.height = size + "px";
+    dot.style.fontSize = Math.max(10, Math.round(size * 0.5)) + "px";
+    dot.setAttribute("aria-pressed", String(on));
+    dot.setAttribute("aria-label", label);
+    dot.title = label;
+    dot.onclick = () => toggleStop(p.index, "dot");
+    if (on) dot.style.zIndex = "2";
+    box.append(dot);
+    const chip = mk("button", {type: "button", className: "stop-chip " + (on ? "on" : "off"), textContent: p.label});
+    chip.dataset.index = String(p.index);
+    chip.setAttribute("aria-pressed", String(on));
+    chip.setAttribute("aria-label", label);
+    chip.title = label;
+    chip.onclick = () => toggleStop(p.index, "chip");
+    chips.append(chip);
+  });
+  if (focusIndex != null) (focusKind === "chip" ? chips : box).querySelector(`[data-index="${focusIndex}"]`)?.focus();
+}
+function stopSummaryText() {
+  const kept = stopKeptPoints(), pts = stopPoints() || [];
+  return t("stops_count", {n: kept.length, total: pts.length, labels: kept.map(p => p.label).join(", ")});
+}
+function toggleStop(index, focusKind = "dot") {
+  const pts = stopPoints(); if (!pts) return;
+  const keep = new Set(stopKeep());
+  if (keep.has(index)) {
+    if (keep.size <= 2) { stopsNote(t("stops_min"), true); return; }
+    keep.delete(index);
+  } else keep.add(index);
+  cfg.waypoints = cfg.waypoints || {};
+  cfg.waypoints.keep = keep.size >= pts.length ? null : [...keep].sort((a, b) => a - b);
+  applyStops(); drawStops(index, focusKind); stopsNote(stopSummaryText(), false);
+}
+function openStops() {
+  const pts = stopPoints(), im = images.track;
+  if (!pts || !im) return;
+  const map = $("#stops-map");
+  if (map.getAttribute("src") !== im.url) map.src = im.url;
+  map.alt = t("stops_title");
+  stopsNote(stopSummaryText(), false);
+  $("#stops").hidden = false; drawStops(); $("#stops-done").focus();
+}
+const closeStops = () => { $("#stops").hidden = true; };
+$("#stops-btn").onclick = openStops;
+$("#stops-close").onclick = closeStops;
+$("#stops-done").onclick = closeStops;
+$("#stops-all").onclick = () => {
+  const pts = stopPoints(); if (!pts) return;
+  cfg.waypoints = cfg.waypoints || {}; cfg.waypoints.keep = null;
+  applyStops(); drawStops(); stopsNote(stopSummaryText(), false);
+};
+$("#stops-map").addEventListener("load", () => { if (!$("#stops").hidden) drawStops(); });
+$("#stops").addEventListener("click", (e) => { if (e.target.id === "stops") closeStops(); });
+$("#stops").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeStops(); } });
 
 // ================================================================ diagnostics
 async function clientReport() {

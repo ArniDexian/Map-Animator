@@ -33,6 +33,9 @@
   "circle_detection": {
     "min_circle_radius_px": 8.5
   },
+  "waypoints": {
+    "keep": null
+  },
   "reveal_settings": {
     "line_brush_radius": null,
     "line_brush_margin_px": 2,

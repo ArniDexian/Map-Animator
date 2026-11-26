@@ -6,7 +6,7 @@
 | :---: | :---: |
 | ![Main App](docs/assets/main_app.jpg) | ![Player](docs/assets/player.jpg) |
 
-Turn two pictures of a map into a video: a blue track "travels" across the map from point A to the last stop, and round markers with the letters A, B, C… appear on the way.
+Turn two pictures of a map into a video: a blue track "travels" across the map from point A to the last stop, and round markers with the letters A, B, C… appear on the way. You choose which of the detected stops stay in the video (at least two).
 
 ![Clean map + the same map with a track → Map Animator → animated video](docs/assets/hero.gif)
 
@@ -97,6 +97,16 @@ Below the fields the **total video length** is shown with its breakdown: `1 (bef
 
 **16:9 frame.** The video is always 16:9: the biggest 16:9 area of the map, centred on the track, is cut out. If the track does not fit, the log says so and its edges are cut. To keep the whole map choose "Same as the map".
 
+### Route stops
+
+The circles found on the track map are the stops: the animation pauses on each of them and draws it. **Stops…** (under the video length) opens the track map with every detected stop on it. Click a stop to remove it from the video or to bring it back; at least two must stay. The kept stops keep their letters.
+
+* The video runs from the first kept stop to the last kept stop. If the first or the last stop is removed, the route starts/ends at the next kept stop, and the stretch outside it is left out.
+* Removed stops are not drawn and the animation does not pause on them: the line simply passes by.
+* The letters are not renumbered: removing B leaves A, C, D… — the same letters as on the original picture.
+* The choice belongs to one pair of maps: when you load maps it starts again from all stops. In `config.json` it is `waypoints.keep` (see the table).
+* In `reveal` mode a removed stop is erased from the revealed picture and the line is redrawn across it with the colour and width measured on the map, so no hole is left.
+
 ### Customize by segment
 
 The general fields give one speed for the whole track and the same pause at every stop. **Customize by segment…** (under the video length) opens a window where every part of the timeline has its own time:
@@ -117,7 +127,7 @@ Own times belong to one pair of maps: when you load maps they start again from t
 > **Scale drawing to the image size.** The defaults are made for a picture whose markers have a radius of ~16 px. If your map has bigger markers, all sizes (line thickness, radius, outline, font) are multiplied by *real radius / given radius*. Switch it off to use the numbers literally.
 
 ### `reveal` mode: brushes
-The original picture is uncovered by a brush moving along the path. Empty fields mean "automatic": the line brush equals the real line width plus a margin; a marker is uncovered as a whole, together with its white ring; the line comes right up to a marker and the marker appears exactly at that moment.
+The original picture is uncovered by a brush moving along the path. Empty fields mean "automatic": the line brush equals the real line width plus a margin; a marker is uncovered as a whole, together with its white ring; the line comes right up to a marker and the marker appears exactly at that moment. Stops removed in **Stops…** are erased from the revealed picture, and the line is redrawn across them so the route stays continuous.
 
 ### Advanced: track and marker detection
 The blue range (HSV), the minimal marker radius, pruning of short branches, path smoothing, the map-difference threshold. Change them only if your track is not blue.
@@ -204,6 +214,7 @@ Try it on the demo maps: copy `config.json`, set `inputs.clean_map` / `track_map
 | `timing.waypoint_pause_duration_sec` | `1.2` | length of a stop |
 | `timing.final_delay_sec` | `2.0` | pause at the end |
 | `timing.custom.enabled`, `.legs`, `.pauses` | `false`, `[]`, `[]` | own times: `legs[i]` = seconds to travel from marker *i* to *i+1* (smaller = faster), `pauses[i]` = stop at marker *i+1* (intermediate markers only); `null` = follow the general value. Used only when the counts match the markers found; the three delays above still apply |
+| `waypoints.keep` | `null` | which detected stops stay: 0-based indices in the order the markers are found along the route (A, B, C…); `null` or an empty list — all stops. At least two must remain, otherwise all stops are kept. The route then runs from the first kept stop to the last kept stop |
 | `follow_settings.waypoint_color_bgr`, `.waypoint_outline_color_bgr` | `[255,255,255]`, `[0,0,0]` | Waypoint fill and outline (BGR) |
 | `follow_settings.waypoint_diameter_px`, `.waypoint_outline_px` | `16`, `2` | Waypoint fill diameter and outline width in pixels; outline 0 disables it |
 | `follow_settings.hide_waypoints` | `false` | Hide intermediate waypoint circles without changing stops or timing |
@@ -255,6 +266,8 @@ launcher/MapAnimatorApp.swift   native macOS shell (SwiftUI + WKWebView)
 build_app.sh            rebuilds Map Animator.app
 make_icon.py            draws the app icon (launcher/AppIcon.icns); launcher/Info.plist is the bundle's property list
 tools/make_demo.py      generates the demo maps and the animation at the top of this page
+tools/verify_markers.py checks marker detection on synthetic maps (touching stops, big letters)
+tools/verify_stops.py   checks the stop selection, the timeline and reveal rendering
 tools/audit_dependencies.py   checks every installed package against PyPI, GitHub and the OSV vulnerability database
 Map Animator.app        built by build_app.sh (not stored in git; code and resources are copied inside it)
 examples/               demo maps (clean + with track)
